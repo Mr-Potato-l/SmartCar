@@ -4,6 +4,7 @@ use ndarray::{Array1, Array2, ArrayView1};
 use ndarray_rand::RandomExt;
 use ndarray_rand::rand_distr::StandardNormal;
 use ndarray_rand::rand::Rng;
+use crate::car::Car;
 
 fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
@@ -18,6 +19,38 @@ fn tanh(x: f32) -> f32 {
 }
 
 #[derive(Clone)]
+pub struct EvolvingAgent {
+    pub brain: EvolvingNetwork,
+    pub car: Car,
+    pub fitness: f32,
+    pub next_checkpoint: usize,
+    pub time_last_checkpoint: f32,
+}
+
+impl EvolvingAgent {
+    pub fn new(brain: EvolvingNetwork, car: Car) -> Self {
+        Self { brain, car, fitness: 0.0, next_checkpoint: 0, time_last_checkpoint: 0.0 }
+    }
+
+    pub fn reset(&mut self) {
+        self.brain = EvolvingNetwork::new(3, 1, 8);
+        self.car.reset_car();
+        self.fitness = 0.0;
+        self.next_checkpoint = 0;
+        self.time_last_checkpoint = 0.0;
+    }
+
+    pub fn crossed_checkpoint(&mut self) {
+        self.next_checkpoint = (self.next_checkpoint + 1) % 4;
+        self.time_last_checkpoint = 0.0;
+    }
+
+    pub fn update_fitness(&mut self, fitness: f32) {
+        self.fitness = fitness;
+    }
+}
+
+#[derive(Clone)]
 pub struct EvolvingNetwork {
     weights2: Array2<f32>,
     bias2: Array1<f32>,
@@ -26,10 +59,10 @@ pub struct EvolvingNetwork {
 }
 
 impl EvolvingNetwork {
-    pub fn new(input_len: usize, output_len: usize, hidden: usize) -> Self {
-        let weights1 = Array2::random((input_len, hidden), StandardNormal) * 0.5;
-        let bias1 = Array1::random(hidden, StandardNormal) * 0.1;
-        let weights2 = Array2::random((hidden, output_len), StandardNormal) * 0.5;
+    pub fn new(input_len: usize, output_len: usize, hidden_len: usize) -> Self {
+        let weights1 = Array2::random((input_len, hidden_len), StandardNormal) * 0.5;
+        let bias1 = Array1::random(hidden_len, StandardNormal) * 0.1;
+        let weights2 = Array2::random((hidden_len, output_len), StandardNormal) * 0.5;
         let bias2 = Array1::random(output_len, StandardNormal);
 
         Self { weights1, bias1, weights2, bias2 }

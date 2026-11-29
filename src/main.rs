@@ -7,10 +7,12 @@ use macroquad::prelude::*;
 use ndarray_rand::rand_distr::num_traits::Float;
 use ndarray::{Array1, Array2, array};
 use neural::NeuralNetwork;
-use car::{Car, Controls};
+use brain::{EvolvingNetwork, EvolvingAgent};
+use car::{Car, Checkpoint};
 use std::vec::Vec;
 
-const CENTER_X: f32 = 240.0;
+const CENTER_X1: f32 = 240.0;
+const CENTER_X2: f32 = CENTER_X1 + 2.0 * OUTER_RADIUS;
 const CENTER_Y: f32 = 400.0;
 const INNER_RADIUS: f32 = 110.0;
 const OUTER_RADIUS: f32 = 230.0;
@@ -18,6 +20,7 @@ const STEP_SIZE: f32 = 2.0;
 const RECORDING_CAP: usize = 1000;
 const RESTART_X: f32 = 70.0;
 const RAY_RANGE: f32 = 100.0;
+const CARS: usize = 1;
 
 fn create_network() -> NeuralNetwork {
     let input_vectors = array![
@@ -56,10 +59,28 @@ fn train_network(network: &mut NeuralNetwork) -> Vec<f32> {
     network.train(100)
 }
 
+fn create_evolving(input_len: usize, output_len: usize, hidden_len: usize) -> EvolvingNetwork {
+    EvolvingNetwork::new(input_len, output_len, hidden_len)
+}
+
 fn is_on_road(x: f32, y: f32) -> bool {
-    let closest = x.clamp(CENTER_X, CENTER_X + 2.0 * OUTER_RADIUS);
+    let closest = x.clamp(CENTER_X1, CENTER_X2);
     let dist = (x - closest).hypot(y - CENTER_Y);
     dist <= OUTER_RADIUS - 4.0 && dist >= INNER_RADIUS + 4.0
+}
+
+fn side_of_checkpoint(x: f32, y: f32, cp: &Checkpoint) -> f32 {
+    let ax = cp.ox - cp.ix;
+    let ay = cp.oy - cp.iy;
+    let bx = x - cp.ix;
+    let by = y - cp.iy;
+    ax * by - bx * ay
+}
+
+fn did_cross_checkpoint(x1: f32, y1: f32, x2: f32, y2: f32, cp: &Checkpoint) -> bool {
+    let side1 = side_of_checkpoint(x1, y1, cp);
+    let side2 = side_of_checkpoint(x2, y2, cp);
+    side1 < 0.0 && side2 > 0.0
 }
 
 fn raycast(x: f32, y: f32, angle: f32, max_range: f32) -> f32 {
@@ -96,116 +117,101 @@ fn center_steering(steering: f32) -> f32 {
     (steering + 1.0) / 2.0
 }
 
-fn reset_car(car: &mut Car) {
-    car.x = RESTART_X;
-    car.y = CENTER_Y;
-    car.angle = (-90.0).to_radians();
-    car.speed = 0.0;
-    car.alive = true;
-}
-
 #[macroquad::main("Car Game")]
 async fn main() {
-    let mut car = Car { x: RESTART_X, y: CENTER_Y, angle: (-90.0).to_radians(), speed: 0.0, alive: true };
-    let mut rays_recording: Vec<Vec<f32>> = vec![];
-    let mut steering_recording: Vec<f32> = vec![];
-    let mut count = 0;
-    let mut frame = 0;
-    let mut neural_mode = false;
-    let mut network: neural::NeuralNetwork = create_network();
-    let mut steer = 0.0;
-    let mut error: f32 = 0.0;
+    let car = Car { x: RESTART_X, y: CENTER_Y, angle: (-90.0).to_radians(), speed: 0.0, alive: true };
+    let network = create_evolving(3, 1, 8);
+    let agent = EvolvingAgent::new(network, car);
+    let mut living = CARS;
+    let mut agents = vec![agent; CARS];
+    let checkpoints = vec![
+        Checkpoint { ox: CENTER_X1 - OUTER_RADIUS, oy: CENTER_Y, ix: CENTER_X1 - INNER_RADIUS, iy: CENTER_Y },
+        Checkpoint { ox: CENTER_X1 + OUTER_RADIUS, oy: CENTER_Y - OUTER_RADIUS, ix: CENTER_X1 + OUTER_RADIUS, iy: CENTER_Y - INNER_RADIUS },
+        Checkpoint { ox: CENTER_X1 + OUTER_RADIUS, oy: CENTER_Y + OUTER_RADIUS, ix: CENTER_X1 + OUTER_RADIUS, iy: CENTER_Y + INNER_RADIUS },
+        Checkpoint { ox: CENTER_X2 + OUTER_RADIUS, oy: CENTER_Y, ix: CENTER_X2 + INNER_RADIUS, iy: CENTER_Y },
+    ];
 
     loop {
-        let mut controls = Controls { steering: 0.0, throttle: 0.5 };
-
-        if !neural_mode {
-            if is_key_down(KeyCode::W) {
-                controls.throttle = 1.0;
-            } else if is_key_down(KeyCode::S) {
-                controls.throttle = -1.0;
-            }
-
-            if is_key_down(KeyCode::A) {
-                controls.steering = 1.0;
-            } else if is_key_down(KeyCode::D) {
-                controls.steering = -1.0;
-            }
-        } else {
-            controls.steering = steer;
-        }
-
-        if is_key_pressed(KeyCode::R) || !car.alive {
-            reset_car(&mut car);
-            if neural_mode {
-                error = *train_network(&mut network).last().unwrap();
-            }
-        }
-
-        if is_key_pressed(KeyCode::M) {
-            reset_car(&mut car);
-            neural_mode = false;
-        }
-
-        if is_key_pressed(KeyCode::N) && count == RECORDING_CAP && !neural_mode {
-            neural_mode = true;
-            
-            let rows = rays_recording.len();
-            let cols = rays_recording.first().map_or(0, Vec::len);
-            let rays = rays_recording.clone().into_iter().flatten().collect::<Vec<f32>>();
-            network = create_driving_network(Array2::from_shape_vec((rows, cols), rays).unwrap(), Array1::from_vec(steering_recording.clone()));
-            error = *train_network(&mut network).last().unwrap();
-            reset_car(&mut car);
-        }
-
-        if is_key_pressed(KeyCode::T) && neural_mode {
-            error = *train_network(&mut network).last().unwrap();
-            reset_car(&mut car);
-        }
-
-        car.update(&controls, get_frame_time());
-        
         clear_background(RED);
 
-        draw_circle(CENTER_X, CENTER_Y, OUTER_RADIUS, BLACK);
-        draw_circle(CENTER_X + 2.0 * OUTER_RADIUS, CENTER_Y, OUTER_RADIUS, BLACK);
-        draw_rectangle(CENTER_X, CENTER_Y - OUTER_RADIUS, OUTER_RADIUS * 2.0, OUTER_RADIUS * 2.0, BLACK);
+        draw_circle(CENTER_X1, CENTER_Y, OUTER_RADIUS, BLACK);
+        draw_circle(CENTER_X2, CENTER_Y, OUTER_RADIUS, BLACK);
+        draw_rectangle(CENTER_X1, CENTER_Y - OUTER_RADIUS, OUTER_RADIUS * 2.0, OUTER_RADIUS * 2.0, BLACK);
 
-        draw_circle(CENTER_X, CENTER_Y, INNER_RADIUS, RED);
-        draw_circle(CENTER_X + 2.0 * OUTER_RADIUS, CENTER_Y, INNER_RADIUS, RED);
-        draw_rectangle(CENTER_X, CENTER_Y - INNER_RADIUS, OUTER_RADIUS * 2.0, INNER_RADIUS * 2.0, RED);
+        draw_circle(CENTER_X1, CENTER_Y, INNER_RADIUS, RED);
+        draw_circle(CENTER_X2, CENTER_Y, INNER_RADIUS, RED);
+        draw_rectangle(CENTER_X1, CENTER_Y - INNER_RADIUS, OUTER_RADIUS * 2.0, INNER_RADIUS * 2.0, RED);
 
-        let car_color = if is_on_road(car.x, car.y) {
-            car.alive = true;
-            BLUE
-        } else { car.alive = false; GREEN };
-
-        draw_line(car.x, car.y, car.front_x(), car.front_y(), 30.0, car_color);
-
-        draw_text(format!("Steering: {}", center_steering(controls.steering)), 20.0, 20.0, 30.0, DARKGRAY);
-
-        draw_text(format!("Last Error: {}", error), 20.0, 100.0, 30.0, DARKGRAY);
-
-        let rays = get_rays(&car);
-        if car.alive && car.speed >= 20.0 && count < RECORDING_CAP && frame % 3 == 0 {
-            rays_recording.push(rays.clone());
-            steering_recording.push(center_steering(controls.steering));
-            count += 1;
+        for c in &checkpoints {
+            draw_line(c.ix, c.iy, c.ox, c.oy, 10.0, Color { r: 0.0, g: 0.0, b: 255.0, a: 0.4 })
         }
 
-        if count == RECORDING_CAP {
-            let cr = steering_recording.iter().filter(|s| **s == 0.0).count();
-            let cn = steering_recording.iter().filter(|s| **s == 0.5).count();
-            let cl = steering_recording.iter().filter(|s| **s == 1.0).count();
-            draw_text(format!("Right: {}, None: {}, Left: {}", cr, cn, cl), 20.0, 60.0, 30.0, DARKGRAY);
-        }
-
-        if neural_mode {
-            steer = network.predict(Array1::from_vec(rays).view());
-            steer = (steer * 2.0) - 1.0;
-        }
-
-        frame += 1;
         next_frame().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Horizontal checkpoint from inner (0,0) to outer (10,0).
+    fn cp() -> Checkpoint {
+        Checkpoint { ix: 0.0, iy: 0.0, ox: 10.0, oy: 0.0 }
+    }
+
+    fn vcp() -> Checkpoint {
+        Checkpoint { ix: 0.0, iy: 0.0, ox: 0.0, oy: 10.0 }
+    }
+
+    #[test]
+    fn sides_have_opposite_signs() {
+        let below = side_of_checkpoint(5.0, -3.0, &cp());
+        let above = side_of_checkpoint(5.0, 3.0, &cp());
+        assert!(below < 0.0);
+        assert!(above > 0.0);
+    }
+    
+    #[test]
+    fn point_on_the_line_is_zero() {
+        assert_eq!(side_of_checkpoint(5.0, 0.0, &cp()), 0.0);
+    }
+    
+
+    #[test]
+    fn vertical_crossing_counts() {
+        // negative side -> positive side
+        assert!(did_cross_checkpoint(5.0, 3.0, -5.0, 3.0, &vcp()));
+    }
+
+    #[test]
+    fn forward_crossing_counts() {
+        // negative side -> positive side
+        assert!(did_cross_checkpoint(5.0, -3.0, 5.0, 3.0, &cp()));
+    }
+
+    #[test]
+    fn backward_crossing_does_not_count() {
+        assert!(!did_cross_checkpoint(5.0, 3.0, 5.0, -3.0, &cp()));
+    }
+
+    #[test]
+    fn staying_on_one_side_is_a_miss() {
+        assert!(!did_cross_checkpoint(5.0, -3.0, 5.0, -1.0, &cp()));
+    }
+
+    #[test]
+    fn crossing_the_infinite_line_beyond_the_segment_is_a_miss() {
+        assert!(!did_cross_checkpoint(20.0, -3.0, 20.0, 3.0, &cp()));
+        assert!(!did_cross_checkpoint(-2.0, -3.0, -2.0, 3.0, &cp()));
+    }
+
+    #[test]
+    fn standing_still_is_a_miss() {
+        assert!(!did_cross_checkpoint(5.0, 3.0, 5.0, 3.0, &cp()));
+    }
+
+    #[test]
+    fn diagonal_crossing_counts() {
+        assert!(did_cross_checkpoint(2.0, -4.0, 8.0, 4.0, &cp()));
     }
 }

@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use macroquad::prelude::*;
+use ndarray_rand::rand_distr::num_traits::Float;
 
 const MAX_SPEED: f32 = 70.0;
 const MAX_REVERSE: f32 = -MAX_SPEED / 4.0;
@@ -17,6 +18,15 @@ pub struct Controls {
     pub throttle: f32,
 }
 
+#[derive(Clone)]
+pub struct Checkpoint {
+    pub ox: f32,
+    pub oy: f32,
+    pub ix: f32,
+    pub iy: f32,
+}
+
+#[derive(Clone)]
 pub struct Car {
     pub x: f32,
     pub y: f32,
@@ -38,6 +48,14 @@ impl Car {
 
         self.x += self.angle.cos() * self.speed * dtime;
         self.y += self.angle.sin() * self.speed * dtime;
+    }
+
+    pub fn reset_car(&mut self) {
+        self.x = crate::RESTART_X;
+        self.y = crate::CENTER_Y;
+        self.angle = (-90.0).to_radians();
+        self.speed = 0.0;
+        self.alive = true;
     }
 
     pub fn front_x(&self) -> f32 {

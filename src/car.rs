@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 
 use macroquad::prelude::*;
-use ndarray_rand::rand_distr::num_traits::Float;
 
 const MAX_SPEED: f32 = 70.0;
 const MAX_REVERSE: f32 = -MAX_SPEED / 4.0;
@@ -52,8 +51,8 @@ impl Car {
 
     pub fn reset_car(&mut self) {
         self.x = crate::RESTART_X;
-        self.y = crate::CENTER_Y;
-        self.angle = (-90.0).to_radians();
+        self.y = crate::RESTART_Y;
+        self.angle = (crate::RESTART_ANGLE).to_radians();
         self.speed = 0.0;
         self.alive = true;
     }

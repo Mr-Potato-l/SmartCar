@@ -6,6 +6,8 @@ use ndarray_rand::rand_distr::StandardNormal;
 use ndarray_rand::rand::Rng;
 use crate::car::Car;
 
+const MUTATION_SIZE: f32 = 0.1;
+
 fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
@@ -33,7 +35,6 @@ impl EvolvingAgent {
     }
 
     pub fn reset(&mut self) {
-        self.brain = EvolvingNetwork::new(3, 1, 8);
         self.car.reset_car();
         self.fitness = 0.0;
         self.next_checkpoint = 0;
@@ -41,7 +42,7 @@ impl EvolvingAgent {
     }
 
     pub fn crossed_checkpoint(&mut self) {
-        self.next_checkpoint = (self.next_checkpoint + 1) % 4;
+        self.next_checkpoint += 1;
         self.time_last_checkpoint = 0.0;
     }
 
@@ -76,9 +77,9 @@ impl EvolvingNetwork {
     }
 
     pub fn mutate(&mut self, rng: &mut impl Rng) {
-        self.weights1.mapv_inplace(|x| x + rng.sample::<f32, _>(StandardNormal));
-        self.bias1.mapv_inplace(|x| x + rng.sample::<f32, _>(StandardNormal));
-        self.weights2.mapv_inplace(|x| x + rng.sample::<f32, _>(StandardNormal));
-        self.bias2.mapv_inplace(|x| x + rng.sample::<f32, _>(StandardNormal));
+        self.weights1.mapv_inplace(|x| x + (rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE));
+        self.bias1.mapv_inplace(|x| x + (rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE));
+        self.weights2.mapv_inplace(|x| x + (rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE));
+        self.bias2.mapv_inplace(|x| x + (rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE));
     }
 }

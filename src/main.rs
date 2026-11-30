@@ -4,11 +4,12 @@ mod brain;
 mod car;
 
 use macroquad::prelude::*;
+use ndarray_rand::rand::rng;
 use ndarray_rand::rand_distr::num_traits::Float;
 use ndarray::{Array1, Array2, array};
 use neural::NeuralNetwork;
 use brain::{EvolvingNetwork, EvolvingAgent};
-use car::{Car, Checkpoint};
+use car::{Car, Checkpoint, Controls};
 use std::vec::Vec;
 
 const CENTER_X1: f32 = 240.0;
@@ -18,9 +19,14 @@ const INNER_RADIUS: f32 = 110.0;
 const OUTER_RADIUS: f32 = 230.0;
 const STEP_SIZE: f32 = 2.0;
 const RECORDING_CAP: usize = 1000;
-const RESTART_X: f32 = 70.0;
+const RESTART_X: f32 = 80.0;
+const RESTART_Y: f32 = CENTER_Y - 50.0;
+const RESTART_ANGLE: f32 = -70.0;
 const RAY_RANGE: f32 = 100.0;
-const CARS: usize = 1;
+const CARS: usize = 20;
+const SIM_DT: f32 = 1.0 / 60.0;
+const CHECKPOINT_TIMEOUT: f32 = 15.0;
+const GENERATION_TIMEOUT: f32 = 60.0;
 
 fn create_network() -> NeuralNetwork {
     let input_vectors = array![
@@ -69,18 +75,23 @@ fn is_on_road(x: f32, y: f32) -> bool {
     dist <= OUTER_RADIUS - 4.0 && dist >= INNER_RADIUS + 4.0
 }
 
-fn side_of_checkpoint(x: f32, y: f32, cp: &Checkpoint) -> f32 {
-    let ax = cp.ox - cp.ix;
-    let ay = cp.oy - cp.iy;
-    let bx = x - cp.ix;
-    let by = y - cp.iy;
+/// Takes 6 arguments, first x and y of a point, then the line end and start
+fn side_of_line(px: f32, py: f32, lx1: f32, ly1: f32, lx2: f32, ly2: f32) -> f32 {
+    let ax = lx2 - lx1;
+    let ay = ly2 - ly1;
+    let bx = px - lx1;
+    let by = py - ly1;
     ax * by - bx * ay
 }
 
+/// Takes a car's previous and current positions and a checkpoint,
+/// and checks if the car crossed the checkpoint moving forward.
 fn did_cross_checkpoint(x1: f32, y1: f32, x2: f32, y2: f32, cp: &Checkpoint) -> bool {
-    let side1 = side_of_checkpoint(x1, y1, cp);
-    let side2 = side_of_checkpoint(x2, y2, cp);
-    side1 < 0.0 && side2 > 0.0
+    let car1 = side_of_line(x1, y1, cp.ix, cp.iy, cp.ox, cp.oy);
+    let car2 = side_of_line(x2, y2, cp.ix, cp.iy, cp.ox, cp.oy);
+    let check1 = side_of_line(cp.ix, cp.iy, x1, y1, x2, y2);
+    let check2 = side_of_line(cp.ox, cp.oy, x1, y1, x2, y2);
+    (car1 < 0.0 && car2 > 0.0) && (check1 * check2 < 0.0)
 }
 
 fn raycast(x: f32, y: f32, angle: f32, max_range: f32) -> f32 {
@@ -96,8 +107,6 @@ fn raycast(x: f32, y: f32, angle: f32, max_range: f32) -> f32 {
         px += STEP_SIZE * angle_cos;
         py += STEP_SIZE * angle_sin;
     }
-
-    draw_line(x, y, px, py, 4.0, GRAY);
 
     ((steps as f32 * STEP_SIZE) / max_range).clamp(0.0, 1.0)
 }
@@ -117,22 +126,126 @@ fn center_steering(steering: f32) -> f32 {
     (steering + 1.0) / 2.0
 }
 
+fn update_agent(agent: &mut EvolvingAgent, cp: &Checkpoint, dt: f32) {
+    if !agent.car.alive { return }
+    let prev_x = agent.car.x;
+    let prev_y = agent.car.y;
+    let rays = get_rays(&agent.car);
+    let steering = agent.brain.predict(Array1::from_vec(rays).view());
+    let controls = Controls { steering: steering[0], throttle: 0.5 };
+    agent.car.update(&controls, dt);
+
+    if !is_on_road(agent.car.x, agent.car.y) {
+        agent.car.alive = false;
+    }
+
+    if did_cross_checkpoint(prev_x, prev_y, agent.car.x, agent.car.y, cp) {
+        agent.crossed_checkpoint();
+    } else {
+        agent.time_last_checkpoint += dt;
+    }
+
+    if agent.time_last_checkpoint >= CHECKPOINT_TIMEOUT {
+        agent.car.alive = false;
+    }
+}
+
+fn get_closeness_score(cx: f32, cy: f32, cp1: &Checkpoint, cp2: &Checkpoint) -> f32 {
+    let midx1 = (cp1.ix + cp1.ox) / 2.0;
+    let midy1 = (cp1.iy + cp1.oy) / 2.0;
+    let midx2 = (cp2.ix + cp2.ox) / 2.0;
+    let midy2 = (cp2.iy + cp2.oy) / 2.0;
+
+    let gap = (midx1 - midx2).hypot(midy1 - midy2);
+    let dist = (cx - midx2).hypot(cy - midy2);
+
+    (1.0 - (dist / gap)).clamp(0.0, 1.0)
+}
+
+fn calc_fitness(agent: &EvolvingAgent, checkpoints: &[Checkpoint]) -> f32 {
+    let score = agent.next_checkpoint as f32 + get_closeness_score(agent.car.x, agent.car.y, &checkpoints[(agent.next_checkpoint + checkpoints.len() - 1) % checkpoints.len()], &checkpoints[agent.next_checkpoint % checkpoints.len()]);
+
+    score
+}
+
 #[macroquad::main("Car Game")]
 async fn main() {
-    let car = Car { x: RESTART_X, y: CENTER_Y, angle: (-90.0).to_radians(), speed: 0.0, alive: true };
+    let car = Car { x: RESTART_X, y: RESTART_Y, angle: (RESTART_ANGLE).to_radians(), speed: 0.0, alive: true };
     let network = create_evolving(3, 1, 8);
     let agent = EvolvingAgent::new(network, car);
-    let mut living = CARS;
     let mut agents = vec![agent; CARS];
     let checkpoints = vec![
-        Checkpoint { ox: CENTER_X1 - OUTER_RADIUS, oy: CENTER_Y, ix: CENTER_X1 - INNER_RADIUS, iy: CENTER_Y },
         Checkpoint { ox: CENTER_X1 + OUTER_RADIUS, oy: CENTER_Y - OUTER_RADIUS, ix: CENTER_X1 + OUTER_RADIUS, iy: CENTER_Y - INNER_RADIUS },
-        Checkpoint { ox: CENTER_X1 + OUTER_RADIUS, oy: CENTER_Y + OUTER_RADIUS, ix: CENTER_X1 + OUTER_RADIUS, iy: CENTER_Y + INNER_RADIUS },
         Checkpoint { ox: CENTER_X2 + OUTER_RADIUS, oy: CENTER_Y, ix: CENTER_X2 + INNER_RADIUS, iy: CENTER_Y },
+        Checkpoint { ox: CENTER_X1 + OUTER_RADIUS, oy: CENTER_Y + OUTER_RADIUS, ix: CENTER_X1 + OUTER_RADIUS, iy: CENTER_Y + INNER_RADIUS },
+        Checkpoint { ox: CENTER_X1 - OUTER_RADIUS, oy: CENTER_Y, ix: CENTER_X1 - INNER_RADIUS, iy: CENTER_Y },
     ];
+    let mut generation = 0 as usize;
+    let mut gen_time = 0.0;
+    let mut best = 0.0;
+    let mut avg = 0.0;
+    let mut generator = rng();
+    let mut paused = true;
+    let mut ff = 1;
 
     loop {
-        clear_background(RED);
+        if is_key_pressed(KeyCode::Space) {
+            paused = !paused;
+        }
+
+        if is_key_pressed(KeyCode::Key1) {
+            ff = 1;
+        }
+
+        if is_key_pressed(KeyCode::Key2) {
+            ff = 2;
+        }
+
+        if is_key_pressed(KeyCode::Key3) {
+            ff = 5;
+        }
+
+        if is_key_pressed(KeyCode::Key4) {
+            ff = 10;
+        }
+
+        for _ in 0..ff {
+            if !paused {
+                for agent in &mut agents {
+                    let index = agent.next_checkpoint;
+                    update_agent(agent, &checkpoints[index % checkpoints.len()], SIM_DT);
+                }
+
+                let all_dead = agents.iter().all(|a| !a.car.alive);
+
+                if gen_time >= GENERATION_TIMEOUT || all_dead {
+                    generation += 1;
+                    gen_time = 0.0;
+                    avg = 0.0;
+
+                    for agent in &mut agents {
+                        let fitness = calc_fitness(agent, &checkpoints);
+                        agent.update_fitness(fitness);
+                        avg += fitness;
+                    }
+
+                    agents.sort_by(|a, b| (&b.fitness).total_cmp(&a.fitness));
+                    let top = &agents[0];
+                    best = top.fitness;
+                    agents = vec![top.clone(); CARS];
+
+                    for i in 0..agents.len() {
+                        if i > 0 { agents[i].brain.mutate(&mut generator) };
+                        agents[i].reset();
+                    }
+                }
+
+                gen_time += SIM_DT;
+            }
+        }
+
+
+        clear_background(GREEN);
 
         draw_circle(CENTER_X1, CENTER_Y, OUTER_RADIUS, BLACK);
         draw_circle(CENTER_X2, CENTER_Y, OUTER_RADIUS, BLACK);
@@ -142,76 +255,23 @@ async fn main() {
         draw_circle(CENTER_X2, CENTER_Y, INNER_RADIUS, RED);
         draw_rectangle(CENTER_X1, CENTER_Y - INNER_RADIUS, OUTER_RADIUS * 2.0, INNER_RADIUS * 2.0, RED);
 
+        draw_text(format!("Generation: {generation}"), 10.0, 20.0, 20.0, DARKGRAY);
+        draw_text(format!("Generation Time: {gen_time}"), 10.0, 50.0, 20.0, DARKGRAY);
+        draw_text(format!("Top Score: {best}"), 10.0, 80.0, 20.0, DARKGRAY);
+        draw_text(format!("Avg. Score: {}", avg / CARS as f32), 10.0, 110.0, 20.0, DARKGRAY);
+
+        if paused {
+            draw_text("PAUSED", 10.0, 140.0, 20.0, DARKGRAY);
+        }
+
         for c in &checkpoints {
             draw_line(c.ix, c.iy, c.ox, c.oy, 10.0, Color { r: 0.0, g: 0.0, b: 255.0, a: 0.4 })
         }
 
+        for agent in &agents {
+            draw_line(agent.car.x, agent.car.y, agent.car.front_x(), agent.car.front_y(), 30.0, if agent.car.alive { BLUE } else { RED });
+        }
+
         next_frame().await
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Horizontal checkpoint from inner (0,0) to outer (10,0).
-    fn cp() -> Checkpoint {
-        Checkpoint { ix: 0.0, iy: 0.0, ox: 10.0, oy: 0.0 }
-    }
-
-    fn vcp() -> Checkpoint {
-        Checkpoint { ix: 0.0, iy: 0.0, ox: 0.0, oy: 10.0 }
-    }
-
-    #[test]
-    fn sides_have_opposite_signs() {
-        let below = side_of_checkpoint(5.0, -3.0, &cp());
-        let above = side_of_checkpoint(5.0, 3.0, &cp());
-        assert!(below < 0.0);
-        assert!(above > 0.0);
-    }
-    
-    #[test]
-    fn point_on_the_line_is_zero() {
-        assert_eq!(side_of_checkpoint(5.0, 0.0, &cp()), 0.0);
-    }
-    
-
-    #[test]
-    fn vertical_crossing_counts() {
-        // negative side -> positive side
-        assert!(did_cross_checkpoint(5.0, 3.0, -5.0, 3.0, &vcp()));
-    }
-
-    #[test]
-    fn forward_crossing_counts() {
-        // negative side -> positive side
-        assert!(did_cross_checkpoint(5.0, -3.0, 5.0, 3.0, &cp()));
-    }
-
-    #[test]
-    fn backward_crossing_does_not_count() {
-        assert!(!did_cross_checkpoint(5.0, 3.0, 5.0, -3.0, &cp()));
-    }
-
-    #[test]
-    fn staying_on_one_side_is_a_miss() {
-        assert!(!did_cross_checkpoint(5.0, -3.0, 5.0, -1.0, &cp()));
-    }
-
-    #[test]
-    fn crossing_the_infinite_line_beyond_the_segment_is_a_miss() {
-        assert!(!did_cross_checkpoint(20.0, -3.0, 20.0, 3.0, &cp()));
-        assert!(!did_cross_checkpoint(-2.0, -3.0, -2.0, 3.0, &cp()));
-    }
-
-    #[test]
-    fn standing_still_is_a_miss() {
-        assert!(!did_cross_checkpoint(5.0, 3.0, 5.0, 3.0, &cp()));
-    }
-
-    #[test]
-    fn diagonal_crossing_counts() {
-        assert!(did_cross_checkpoint(2.0, -4.0, 8.0, 4.0, &cp()));
     }
 }

@@ -23,7 +23,7 @@ const RESTART_X: f32 = 231.0;
 const RESTART_Y: f32 = 495.0;
 const RESTART_ANGLE: f32 = -75.0;
 const RAY_RANGE: f32 = 100.0;
-const CARS: usize = 20;
+const CARS: usize = 50;
 const SIM_DT: f32 = 1.0 / 60.0;
 const CHECKPOINT_TIMEOUT: f32 = 10.0;
 const GENERATION_TIMEOUT: f32 = 90.0;
@@ -121,17 +121,18 @@ fn get_rays(road: &Image, car: &Car) -> Vec<f32> {
     return rays;
 }
 
-fn center_steering(steering: f32) -> f32 {
-    (steering + 1.0) / 2.0
+fn center_value(val: f32) -> f32 {
+    (val + 1.0) / 2.0
 }
 
 fn update_agent(road: &Image, agent: &mut EvolvingAgent, cp: &Checkpoint, dt: f32) {
     if !agent.car.alive { return }
     let prev_x = agent.car.x;
     let prev_y = agent.car.y;
-    let rays = get_rays(road, &agent.car);
-    let steering = agent.brain.predict(Array1::from_vec(rays).view());
-    let controls = Controls { steering: steering[0], throttle: 0.5 };
+    let mut inputs = get_rays(road, &agent.car);
+    inputs.push(&agent.car.speed / car::MAX_SPEED);
+    let control = agent.brain.predict(Array1::from_vec(inputs).view());
+    let controls = Controls { steering: control[0], throttle: control[1] };
     agent.car.update(&controls, dt);
 
     if !is_on_road(road, agent.car.x, agent.car.y) {
@@ -161,8 +162,16 @@ fn get_closeness_score(cx: f32, cy: f32, cp1: &Checkpoint, cp2: &Checkpoint) -> 
     (1.0 - (dist / gap)).clamp(0.0, 1.0)
 }
 
+fn get_time_score(time: f32, tcheckpoints: f32) -> f32 {
+    if tcheckpoints == 0.0 { return 0.0 }
+    let avg = time / tcheckpoints;
+    1.0 - avg / CHECKPOINT_TIMEOUT
+}
+
 fn calc_fitness(agent: &EvolvingAgent, checkpoints: &[Checkpoint]) -> f32 {
-    let score = agent.next_checkpoint as f32 + get_closeness_score(agent.car.x, agent.car.y, &checkpoints[(agent.next_checkpoint + checkpoints.len() - 1) % checkpoints.len()], &checkpoints[agent.next_checkpoint % checkpoints.len()]);
+    let score = agent.next_checkpoint as f32 
+        + 0.5 * get_closeness_score(agent.car.x, agent.car.y, &checkpoints[(agent.next_checkpoint + checkpoints.len() - 1) % checkpoints.len()], &checkpoints[agent.next_checkpoint % checkpoints.len()])
+        + 0.5 * get_time_score(agent.time_total_checkpoints, agent.next_checkpoint as f32);
 
     score
 }
@@ -170,8 +179,8 @@ fn calc_fitness(agent: &EvolvingAgent, checkpoints: &[Checkpoint]) -> f32 {
 #[macroquad::main("Car Game")]
 async fn main() {
     let track = load_image("./Track.png").await.unwrap();
-    let car = Car { x: RESTART_X, y: RESTART_Y, angle: (RESTART_ANGLE).to_radians(), speed: 0.0, alive: true };
-    let network = create_evolving(3, 1, 8);
+    let car = Car { x: RESTART_X, y: RESTART_Y, angle: (RESTART_ANGLE).to_radians(), speed: 0.0, alive: true, braking: false };
+    let network = create_evolving(4, 2, 8);
     let agent = EvolvingAgent::new(network, car);
     let mut agents = vec![agent; CARS];
     let checkpoints = vec![
@@ -187,14 +196,20 @@ async fn main() {
     let mut generation = 0 as usize;
     let mut gen_time = 0.0;
     let mut best = 0.0;
+    let mut fastest = 0.0;
     let mut avg = 0.0;
     let mut generator = rng();
     let mut paused = true;
     let mut ff = 1;
+    let mut headless = false;
 
     loop {
         if is_key_pressed(KeyCode::Space) {
             paused = !paused;
+        }
+
+        if is_key_pressed(KeyCode::H) {
+            headless = !headless;
         }
 
         if is_key_pressed(KeyCode::Key1) {
@@ -213,6 +228,27 @@ async fn main() {
             ff = 10;
         }
 
+        if is_key_pressed(KeyCode::Key5) {
+            ff = 20;
+        }
+
+        if is_key_pressed(KeyCode::Key6) {
+            ff = 50;
+        }
+
+        if is_key_pressed(KeyCode::Key7) {
+            ff = 100;
+        }
+
+        if is_key_pressed(KeyCode::Key8) {
+            ff = 500;
+        }
+
+        if is_key_pressed(KeyCode::Key9) {
+            ff = 1000;
+        }
+
+        // let before = get_time();
         for _ in 0..ff {
             if !paused {
                 for agent in &mut agents {
@@ -236,6 +272,7 @@ async fn main() {
                     agents.sort_by(|a, b| (&b.fitness).total_cmp(&a.fitness));
                     let top = &agents[0];
                     best = top.fitness;
+                    fastest = top.time_total_checkpoints;
                     agents = vec![top.clone(); CARS];
 
                     for i in 0..agents.len() {
@@ -247,38 +284,52 @@ async fn main() {
                 gen_time += SIM_DT;
             }
         }
+        // let after = get_time();
 
+        if !headless {
 
-        clear_background(Color { r: 0.0, g: 255.0, b: 0.0, a: 1.0 });
+            clear_background(Color { r: 0.0, g: 255.0, b: 0.0, a: 1.0 });
 
-        // draw_circle(CENTER_X1, CENTER_Y, OUTER_RADIUS, BLACK);
-        // draw_circle(CENTER_X2, CENTER_Y, OUTER_RADIUS, BLACK);
-        // draw_rectangle(CENTER_X1, CENTER_Y - OUTER_RADIUS, OUTER_RADIUS * 2.0, OUTER_RADIUS * 2.0, BLACK);
+            // draw_circle(CENTER_X1, CENTER_Y, OUTER_RADIUS, BLACK);
+            // draw_circle(CENTER_X2, CENTER_Y, OUTER_RADIUS, BLACK);
+            // draw_rectangle(CENTER_X1, CENTER_Y - OUTER_RADIUS, OUTER_RADIUS * 2.0, OUTER_RADIUS * 2.0, BLACK);
 
-        // draw_circle(CENTER_X1, CENTER_Y, INNER_RADIUS, RED);
-        // draw_circle(CENTER_X2, CENTER_Y, INNER_RADIUS, RED);
-        // draw_rectangle(CENTER_X1, CENTER_Y - INNER_RADIUS, OUTER_RADIUS * 2.0, INNER_RADIUS * 2.0, RED);
+            // draw_circle(CENTER_X1, CENTER_Y, INNER_RADIUS, RED);
+            // draw_circle(CENTER_X2, CENTER_Y, INNER_RADIUS, RED);
+            // draw_rectangle(CENTER_X1, CENTER_Y - INNER_RADIUS, OUTER_RADIUS * 2.0, INNER_RADIUS * 2.0, RED);
 
-        draw_texture(&Texture2D::from_image(&track), 0., 0., WHITE);
+            draw_texture(&Texture2D::from_image(&track), 0., 0., WHITE);
 
-        draw_text(format!("Generation: {generation}"), 10.0, 20.0, 20.0, DARKGRAY);
-        draw_text(format!("Generation Time: {gen_time}"), 10.0, 50.0, 20.0, DARKGRAY);
-        draw_text(format!("Top Score: {best}"), 10.0, 80.0, 20.0, DARKGRAY);
-        draw_text(format!("Avg. Score: {}", avg / CARS as f32), 10.0, 110.0, 20.0, DARKGRAY);
-        draw_text(format!("Mouse: ({}, {})", mouse_position().0, mouse_position().1), 10., 140., 20., DARKGRAY);
+            draw_text(format!("Generation: {generation}"), 10.0, 20.0, 20.0, DARKGRAY);
+            draw_text(format!("Generation Time: {gen_time}"), 10.0, 50.0, 20.0, DARKGRAY);
+            draw_text(format!("Top Score: {best}"), 10.0, 80.0, 20.0, DARKGRAY);
+            draw_text(format!("Avg. Score: {}", avg / CARS as f32), 10.0, 110.0, 20.0, DARKGRAY);
+            draw_text(format!("fastest: {}", fastest), 10.0, 140., 20., DARKGRAY);
+            // draw_text(format!("Frame time: {:.2} ms", (after - before) * 1000.0), 10.0, 170.0, 20.0, DARKGRAY);
 
-        if paused {
-            draw_text("PAUSED", 10.0, 170.0, 20.0, DARKGRAY);
+            if paused {
+                draw_text("PAUSED", 10.0, 200.0, 20.0, DARKGRAY);
+            }
+
+            for c in &checkpoints {
+                draw_line(c.ix, c.iy, c.ox, c.oy, 10.0, Color { r: 0.0, g: 0.0, b: 255.0, a: 0.4 })
+            }
+
+            
+            for agent in &agents {
+                draw_line(agent.car.x, agent.car.y, agent.car.front_x(), agent.car.front_y(), 25.0, if agent.car.alive { BLUE } else { RED });
+                if agent.car.braking { draw_circle(agent.car.front_x(), agent.car.front_y(), 2.0, RED); }
+            }
+
+            draw_fps();
+        } else {
+            if generation % 100 == 0 {
+                println!("Gen: {generation}");
+            }
+
+            draw_fps();
         }
-
-        for c in &checkpoints {
-            draw_line(c.ix, c.iy, c.ox, c.oy, 10.0, Color { r: 0.0, g: 0.0, b: 255.0, a: 0.4 })
-        }
-
-        for agent in &agents {
-            draw_line(agent.car.x, agent.car.y, agent.car.front_x(), agent.car.front_y(), 25.0, if agent.car.alive { BLUE } else { RED });
-        }
-
+        
         next_frame().await
     }
 }

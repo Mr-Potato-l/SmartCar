@@ -2,8 +2,7 @@
 
 use macroquad::prelude::*;
 
-const MAX_SPEED: f32 = 70.0;
-const MAX_REVERSE: f32 = -MAX_SPEED / 4.0;
+pub const MAX_SPEED: f32 = 70.0;
 const TURN_POWER: f32 = MAX_SPEED / 3.0;
 const ACCELERATION: f32 = MAX_SPEED / 5.0;
 const BRAKE: f32 = ACCELERATION * 4.0;
@@ -32,18 +31,19 @@ pub struct Car {
     pub angle: f32,
     pub speed: f32,
     pub alive: bool,
+    pub braking: bool,
 }
 
 impl Car {
     pub fn update(&mut self, controls: &Controls, dtime: f32) {
-        let throttle = if controls.throttle.abs() <= DRAG_DEADZONE { 0.0 } else {controls.throttle};
+        let throttle = controls.throttle;
         self.angle -= controls.steering * (self.speed / TURN_POWER).clamp(-1.0, 1.0) * SENSITIVITY * dtime;
 
         let mut acceleration = ACCELERATION;
-        if throttle * self.speed.signum() < 0.0 { acceleration = BRAKE; }
+        self.braking = if throttle < 0.0 && self.speed >= 0.0 { true } else { false };
+        if self.braking { acceleration = BRAKE; }
         self.speed += throttle * acceleration * dtime;
-        if throttle == 0.0 { self.speed -= self.speed.signum() * (DRAG * dtime).min(self.speed.abs()); }
-        self.speed = self.speed.clamp(MAX_REVERSE, MAX_SPEED);
+        self.speed = self.speed.clamp(0.0, MAX_SPEED);
 
         self.x += self.angle.cos() * self.speed * dtime;
         self.y += self.angle.sin() * self.speed * dtime;
@@ -55,6 +55,7 @@ impl Car {
         self.angle = (crate::RESTART_ANGLE).to_radians();
         self.speed = 0.0;
         self.alive = true;
+        self.braking = false;
     }
 
     pub fn front_x(&self) -> f32 {

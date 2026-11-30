@@ -27,11 +27,12 @@ pub struct EvolvingAgent {
     pub fitness: f32,
     pub next_checkpoint: usize,
     pub time_last_checkpoint: f32,
+    pub time_total_checkpoints: f32,
 }
 
 impl EvolvingAgent {
     pub fn new(brain: EvolvingNetwork, car: Car) -> Self {
-        Self { brain, car, fitness: 0.0, next_checkpoint: 0, time_last_checkpoint: 0.0 }
+        Self { brain, car, fitness: 0.0, next_checkpoint: 0, time_last_checkpoint: 0.0, time_total_checkpoints: 0.0 }
     }
 
     pub fn reset(&mut self) {
@@ -39,10 +40,12 @@ impl EvolvingAgent {
         self.fitness = 0.0;
         self.next_checkpoint = 0;
         self.time_last_checkpoint = 0.0;
+        self.time_total_checkpoints = 0.0;
     }
 
     pub fn crossed_checkpoint(&mut self) {
         self.next_checkpoint += 1;
+        self.time_total_checkpoints += self.time_last_checkpoint;
         self.time_last_checkpoint = 0.0;
     }
 
@@ -64,7 +67,7 @@ impl EvolvingNetwork {
         let weights1 = Array2::random((input_len, hidden_len), StandardNormal) * 0.5;
         let bias1 = Array1::random(hidden_len, StandardNormal) * 0.1;
         let weights2 = Array2::random((hidden_len, output_len), StandardNormal) * 0.5;
-        let bias2 = Array1::random(output_len, StandardNormal);
+        let bias2 = Array1::random(output_len, StandardNormal) * 0.1;
 
         Self { weights1, bias1, weights2, bias2 }
     }

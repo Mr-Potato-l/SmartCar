@@ -9,7 +9,7 @@ const ACCELERATION: f32 = MAX_SPEED / 5.0;
 const BRAKE: f32 = ACCELERATION * 4.0;
 const DRAG: f32 = ACCELERATION / 2.0;
 const SENSITIVITY: f32 = 1.3;
-const LEN: f32 = 50.0;
+const LEN: f32 = 40.0;
 const DRAG_DEADZONE: f32 = 0.05;
 
 pub struct Controls {

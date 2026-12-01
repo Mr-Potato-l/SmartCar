@@ -6,7 +6,7 @@ use ndarray_rand::rand_distr::StandardNormal;
 use ndarray_rand::rand::Rng;
 use crate::car::Car;
 
-const MUTATION_SIZE: f32 = 0.1;
+const MUTATION_SIZE: f32 = 0.03;
 
 fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
@@ -80,9 +80,33 @@ impl EvolvingNetwork {
     }
 
     pub fn mutate(&mut self, rng: &mut impl Rng) {
-        self.weights1.mapv_inplace(|x| x + (rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE));
-        self.bias1.mapv_inplace(|x| x + (rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE));
-        self.weights2.mapv_inplace(|x| x + (rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE));
-        self.bias2.mapv_inplace(|x| x + (rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE));
+        self.weights1.mapv_inplace(|x| {
+            if rng.random_bool(0.15) {
+                x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE
+            } else {
+                x
+            }
+        });
+        self.bias1.mapv_inplace(|x| {
+            if rng.random_bool(0.15) {
+                x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE
+            } else {
+                x
+            }
+        });
+        self.weights2.mapv_inplace(|x| {
+            if rng.random_bool(0.15) {
+                x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE
+            } else {
+                x
+            }
+        });
+        self.bias2.mapv_inplace(|x| {
+            if rng.random_bool(0.15) {
+                x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE
+            } else {
+                x
+            }
+        });
     }
 }

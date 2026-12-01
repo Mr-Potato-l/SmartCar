@@ -4,29 +4,39 @@ mod brain;
 mod car;
 
 use macroquad::prelude::*;
-use ndarray_rand::rand::rng;
-use ndarray_rand::rand_distr::num_traits::Float;
-use ndarray::{Array1, Array2, array};
+use ndarray_rand::rand::{Rng, rng};
+use ndarray::{Array1, ArrayView1, Array2, array};
 use neural::NeuralNetwork;
 use brain::{EvolvingNetwork, EvolvingAgent};
 use car::{Car, Checkpoint, Controls};
 use std::vec::Vec;
+use std::f32::consts::PI;
 
 const CENTER_X1: f32 = 240.0;
 const CENTER_X2: f32 = CENTER_X1 + 2.0 * OUTER_RADIUS;
 const CENTER_Y: f32 = 400.0;
 const INNER_RADIUS: f32 = 110.0;
 const OUTER_RADIUS: f32 = 230.0;
-const STEP_SIZE: f32 = 2.0;
-const RECORDING_CAP: usize = 1000;
+const MAP_WIDTH: usize = 1004;
+
 const RESTART_X: f32 = 231.0;
 const RESTART_Y: f32 = 495.0;
 const RESTART_ANGLE: f32 = -75.0;
+
+const RAYS: usize = 7;
 const RAY_RANGE: f32 = 100.0;
+const STEP_SIZE: f32 = 4.0;
+const ANGLES: [f32; RAYS] = [deg_to_rad(-90.0), deg_to_rad(-45.0), deg_to_rad(-20.0), deg_to_rad(0.0), deg_to_rad(20.0), deg_to_rad(45.0), deg_to_rad(90.0)];
+
 const CARS: usize = 50;
 const SIM_DT: f32 = 1.0 / 60.0;
 const CHECKPOINT_TIMEOUT: f32 = 10.0;
-const GENERATION_TIMEOUT: f32 = 90.0;
+const GENERATION_TIMEOUT: f32 = 45.0;
+const ELITE_COUNT: usize = 7;
+
+const fn deg_to_rad(deg: f32) -> f32 {
+    deg  * (PI / 180.0)
+}
 
 fn create_network() -> NeuralNetwork {
     let input_vectors = array![
@@ -69,9 +79,10 @@ fn create_evolving(input_len: usize, output_len: usize, hidden_len: usize) -> Ev
     EvolvingNetwork::new(input_len, output_len, hidden_len)
 }
 
-fn is_on_road(road: &Image, x: f32, y: f32) -> bool {
-    let pixel = road.get_pixel(x as u32, y as u32);
-    pixel.g <= 0.1
+fn is_on_road(road: &[u8], x: f32, y: f32) -> bool {
+    let px = x as usize;
+    let py = y as usize;
+    road[py * MAP_WIDTH + px] != 0
 }
 
 /// Takes 6 arguments, first x and y of a point, then the line end and start
@@ -93,46 +104,58 @@ fn did_cross_checkpoint(x1: f32, y1: f32, x2: f32, y2: f32, cp: &Checkpoint) -> 
     (car1 < 0.0 && car2 > 0.0) && (check1 * check2 < 0.0)
 }
 
-fn raycast(road: &Image, x: f32, y: f32, angle: f32, max_range: f32) -> f32 {
-    let mut steps = 0;
+fn raycast(road: &[u8], x: f32, y: f32, angle_sc: (f32, f32), max_range: f32) -> f32 {
+    let mut dist = 0.0;
     let mut px = x;
     let mut py = y;
-    let angle_cos = angle.cos();
-    let angle_sin = angle.sin();
+    let step_x = STEP_SIZE * angle_sc.0;
+    let step_y = STEP_SIZE * angle_sc.1;
 
-    while is_on_road(road, px, py) && steps as f32 * STEP_SIZE < max_range {
-        steps += 1;
+    while is_on_road(road, px, py) && dist < max_range {
+        dist += STEP_SIZE;
 
-        px += STEP_SIZE * angle_cos;
-        py += STEP_SIZE * angle_sin;
+        px += step_x;
+        py += step_y;
     }
 
-    ((steps as f32 * STEP_SIZE) / max_range).clamp(0.0, 1.0)
+    (dist / max_range).clamp(0.0, 1.0)
 }
 
-fn get_rays(road: &Image, car: &Car) -> Vec<f32> {
-    let ray_angles = [-45.0, 0.0, 45.0];
-    let mut rays: Vec<f32> = vec![];
+fn get_rays(road: &[u8], car: &Car) -> [f32; RAYS] {
+    let mut rays = [0.0; RAYS];
 
-    for angle in ray_angles {
-        rays.push(raycast(road, car.x, car.y, car.angle + angle.to_radians(), RAY_RANGE));
+    for i in 0..RAYS {
+        let angle = car.angle + ANGLES[i];
+        rays[i] = raycast(road, car.x, car.y, (angle.cos(), angle.sin()), RAY_RANGE);
     }
 
     return rays;
+}
+
+fn get_inputs(road: &[u8], car: &Car) -> [f32; RAYS + 1] {
+    let rays = get_rays(road, car);
+    let mut inputs = [0.0; RAYS + 1];
+
+    for (i, &ray) in rays.iter().enumerate() {
+        inputs[i] = ray;
+    }
+
+    inputs[RAYS] = car.speed / car::MAX_SPEED;
+
+    inputs
 }
 
 fn center_value(val: f32) -> f32 {
     (val + 1.0) / 2.0
 }
 
-fn update_agent(road: &Image, agent: &mut EvolvingAgent, cp: &Checkpoint, dt: f32) {
+fn update_agent(road: &[u8], agent: &mut EvolvingAgent, cp: &Checkpoint, dt: f32) {
     if !agent.car.alive { return }
     let prev_x = agent.car.x;
     let prev_y = agent.car.y;
-    let mut inputs = get_rays(road, &agent.car);
-    inputs.push(&agent.car.speed / car::MAX_SPEED);
-    let control = agent.brain.predict(Array1::from_vec(inputs).view());
-    let controls = Controls { steering: control[0], throttle: control[1] };
+    let inputs = get_inputs(road, &agent.car);
+    let control = agent.brain.predict(ArrayView1::from(&inputs));
+    let controls = Controls { steering: control[0], throttle: 0.75 * control[1] + 0.25 };
     agent.car.update(&controls, dt);
 
     if !is_on_road(road, agent.car.x, agent.car.y) {
@@ -170,19 +193,40 @@ fn get_time_score(time: f32, tcheckpoints: f32) -> f32 {
 
 fn calc_fitness(agent: &EvolvingAgent, checkpoints: &[Checkpoint]) -> f32 {
     let score = agent.next_checkpoint as f32 
-        + 0.5 * get_closeness_score(agent.car.x, agent.car.y, &checkpoints[(agent.next_checkpoint + checkpoints.len() - 1) % checkpoints.len()], &checkpoints[agent.next_checkpoint % checkpoints.len()])
-        + 0.5 * get_time_score(agent.time_total_checkpoints, agent.next_checkpoint as f32);
+        + 0.7 * get_closeness_score(agent.car.x, agent.car.y, &checkpoints[(agent.next_checkpoint + checkpoints.len() - 1) % checkpoints.len()], &checkpoints[agent.next_checkpoint % checkpoints.len()])
+        + 0.3 * get_time_score(agent.time_total_checkpoints, agent.next_checkpoint as f32);
 
     score
+}
+
+fn compute_bool_map(road: &Image) -> Vec<u8> {
+    let width = road.width();
+    let height = road.height();
+    let mut map = vec![0_u8; width * height];
+
+    for i in 0..width {
+        for j in 0..height {
+            let pixel = road.get_pixel(i as u32, j as u32);
+
+            map[j * width + i] = if pixel.g <= 0.1 { 1 } else { 0 };
+        }
+    }
+
+    map
 }
 
 #[macroquad::main("Car Game")]
 async fn main() {
     let track = load_image("./Track.png").await.unwrap();
+    let track_t = Texture2D::from_image(&track);
+    let track_map = compute_bool_map(&track);
     let car = Car { x: RESTART_X, y: RESTART_Y, angle: (RESTART_ANGLE).to_radians(), speed: 0.0, alive: true, braking: false };
-    let network = create_evolving(4, 2, 8);
-    let agent = EvolvingAgent::new(network, car);
-    let mut agents = vec![agent; CARS];
+    let mut agents = (0..CARS)
+        .map(|_| EvolvingAgent::new(
+            create_evolving(RAYS + 1, 2, 8),
+            car.clone(),
+        ))
+        .collect::<Vec<_>>();
     let checkpoints = vec![
         Checkpoint { ox: 183.0, oy: 398.0, ix: 303.0, iy: 395.0 },
         Checkpoint { ox: 348.0, oy: 126.0, ix: 383.0, iy: 240.0 },
@@ -194,6 +238,7 @@ async fn main() {
         Checkpoint { ox: 132.0, oy: 580.0, ix: 247.0, iy: 615.0 },
     ];
     let mut generation = 0 as usize;
+    let mut last_printed = 0;
     let mut gen_time = 0.0;
     let mut best = 0.0;
     let mut fastest = 0.0;
@@ -248,12 +293,12 @@ async fn main() {
             ff = 1000;
         }
 
-        // let before = get_time();
-        for _ in 0..ff {
-            if !paused {
+        let before = get_time();
+        if !paused {
+            for _ in 0..ff {
                 for agent in &mut agents {
                     let index = agent.next_checkpoint;
-                    update_agent(&track, agent, &checkpoints[index % checkpoints.len()], SIM_DT);
+                    update_agent(&track_map, agent, &checkpoints[index % checkpoints.len()], SIM_DT);
                 }
 
                 let all_dead = agents.iter().all(|a| !a.car.alive);
@@ -270,13 +315,23 @@ async fn main() {
                     }
 
                     agents.sort_by(|a, b| (&b.fitness).total_cmp(&a.fitness));
-                    let top = &agents[0];
+                    let elites: Vec<EvolvingNetwork> = agents[0..ELITE_COUNT]
+                                                        .iter()
+                                                        .map(|a| a.brain.clone())
+                                                        .collect();
+                    let top = &agents[0].clone();
                     best = top.fitness;
                     fastest = top.time_total_checkpoints;
-                    agents = vec![top.clone(); CARS];
 
                     for i in 0..agents.len() {
-                        if i > 0 { agents[i].brain.mutate(&mut generator) };
+                        if i < ELITE_COUNT {
+                            agents[i].brain.clone_from(&elites[i]);
+                        } else {
+                            let elite_idx = generator.random_range(0..ELITE_COUNT);
+                            agents[i].brain.clone_from(&elites[elite_idx]);
+                            agents[i].brain.mutate(&mut generator);
+                        }
+
                         agents[i].reset();
                     }
                 }
@@ -284,7 +339,7 @@ async fn main() {
                 gen_time += SIM_DT;
             }
         }
-        // let after = get_time();
+        let after = get_time();
 
         if !headless {
 
@@ -298,14 +353,14 @@ async fn main() {
             // draw_circle(CENTER_X2, CENTER_Y, INNER_RADIUS, RED);
             // draw_rectangle(CENTER_X1, CENTER_Y - INNER_RADIUS, OUTER_RADIUS * 2.0, INNER_RADIUS * 2.0, RED);
 
-            draw_texture(&Texture2D::from_image(&track), 0., 0., WHITE);
+            draw_texture(&track_t, 0., 0., WHITE);
 
             draw_text(format!("Generation: {generation}"), 10.0, 20.0, 20.0, DARKGRAY);
             draw_text(format!("Generation Time: {gen_time}"), 10.0, 50.0, 20.0, DARKGRAY);
             draw_text(format!("Top Score: {best}"), 10.0, 80.0, 20.0, DARKGRAY);
             draw_text(format!("Avg. Score: {}", avg / CARS as f32), 10.0, 110.0, 20.0, DARKGRAY);
             draw_text(format!("fastest: {}", fastest), 10.0, 140., 20., DARKGRAY);
-            // draw_text(format!("Frame time: {:.2} ms", (after - before) * 1000.0), 10.0, 170.0, 20.0, DARKGRAY);
+            draw_text(format!("Frame time: {:.2} ms", (after - before) * 1000.0), 10.0, 170.0, 20.0, DARKGRAY);
 
             if paused {
                 draw_text("PAUSED", 10.0, 200.0, 20.0, DARKGRAY);
@@ -316,18 +371,28 @@ async fn main() {
             }
 
             
-            for agent in &agents {
-                draw_line(agent.car.x, agent.car.y, agent.car.front_x(), agent.car.front_y(), 25.0, if agent.car.alive { BLUE } else { RED });
+            for (i, agent) in agents.iter().enumerate() {
+                let color = if agent.car.alive {
+                    if i == 0 {
+                        YELLOW
+                    } else {
+                        BLUE
+                    }
+                } else {
+                    RED
+                };
+                draw_line(agent.car.x, agent.car.y, agent.car.front_x(), agent.car.front_y(), 25.0, color);
                 if agent.car.braking { draw_circle(agent.car.front_x(), agent.car.front_y(), 2.0, RED); }
             }
-
-            draw_fps();
         } else {
-            if generation % 100 == 0 {
-                println!("Gen: {generation}");
+            if generation != last_printed {
+                if generation % 10 == 0 {
+                    println!("Gen: {generation}");
+                    println!("Frame time: {:.2}", (after - before) * 1000.0);
+                }
+                
+                last_printed = generation;
             }
-
-            draw_fps();
         }
         
         next_frame().await

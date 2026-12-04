@@ -7,6 +7,7 @@ use ndarray_rand::rand::Rng;
 use crate::car::Car;
 
 const MUTATION_SIZE: f32 = 0.03;
+const MUTATION_CLAMP: f32 = 3.5;
 
 fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
@@ -16,9 +17,9 @@ fn leaky_relu(x: f32) -> f32 {
     if x > 0.0 { return x } else { return x * 0.01 }
 }
 
-fn tanh(x: f32) -> f32 {
-    x.sinh() / x.cosh()
-}
+// fn tanh(x: f32) -> f32 {
+//     x.sinh() / x.cosh()
+// }
 
 #[derive(Clone)]
 pub struct EvolvingAgent {
@@ -76,34 +77,34 @@ impl EvolvingNetwork {
         let layer1 = input.dot(&self.weights1) + &self.bias1;
         let layer2 = layer1.mapv(leaky_relu);
         let layer3 = layer2.dot(&self.weights2) + &self.bias2;
-        layer3.mapv(tanh)
+        layer3.mapv(f32::tanh)
     }
 
     pub fn mutate(&mut self, rng: &mut impl Rng) {
         self.weights1.mapv_inplace(|x| {
             if rng.random_bool(0.15) {
-                x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE
+                (x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE).clamp(-MUTATION_CLAMP, MUTATION_CLAMP)
             } else {
                 x
             }
         });
         self.bias1.mapv_inplace(|x| {
             if rng.random_bool(0.15) {
-                x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE
+                (x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE).clamp(-MUTATION_CLAMP, MUTATION_CLAMP)
             } else {
                 x
             }
         });
         self.weights2.mapv_inplace(|x| {
             if rng.random_bool(0.15) {
-                x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE
+                (x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE).clamp(-5.0, 5.0)
             } else {
                 x
             }
         });
         self.bias2.mapv_inplace(|x| {
             if rng.random_bool(0.15) {
-                x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE
+                (x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE).clamp(-5.0, 5.0)
             } else {
                 x
             }

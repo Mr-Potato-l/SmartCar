@@ -32,7 +32,7 @@ const CARS: usize = 50;
 const SIM_DT: f32 = 1.0 / 60.0;
 const CHECKPOINT_TIMEOUT: f32 = 10.0;
 const GENERATION_TIMEOUT: f32 = 45.0;
-const ELITE_COUNT: usize = 7;
+const ELITE_COUNT: usize = 4;
 
 const fn deg_to_rad(deg: f32) -> f32 {
     deg  * (PI / 180.0)
@@ -193,8 +193,8 @@ fn get_time_score(time: f32, tcheckpoints: f32) -> f32 {
 
 fn calc_fitness(agent: &EvolvingAgent, checkpoints: &[Checkpoint]) -> f32 {
     let score = agent.next_checkpoint as f32 
-        + 0.7 * get_closeness_score(agent.car.x, agent.car.y, &checkpoints[(agent.next_checkpoint + checkpoints.len() - 1) % checkpoints.len()], &checkpoints[agent.next_checkpoint % checkpoints.len()])
-        + 0.3 * get_time_score(agent.time_total_checkpoints, agent.next_checkpoint as f32);
+        + 0.3 * get_closeness_score(agent.car.x, agent.car.y, &checkpoints[(agent.next_checkpoint + checkpoints.len() - 1) % checkpoints.len()], &checkpoints[agent.next_checkpoint % checkpoints.len()])
+        + 0.7 * get_time_score(agent.time_total_checkpoints, agent.next_checkpoint as f32);
 
     score
 }
@@ -322,14 +322,18 @@ async fn main() {
                     let top = &agents[0].clone();
                     best = top.fitness;
                     fastest = top.time_total_checkpoints;
-
+                    
+                    println!("-----Gen {}-----", generation);
                     for i in 0..agents.len() {
+                        print!("{}: {}/8 Checkpoints, Score: {}", if agents[i].car.alive { "A" } else { "X" }, agents[i].next_checkpoint, agents[i].fitness);
                         if i < ELITE_COUNT {
                             agents[i].brain.clone_from(&elites[i]);
+                            println!();
                         } else {
                             let elite_idx = generator.random_range(0..ELITE_COUNT);
                             agents[i].brain.clone_from(&elites[elite_idx]);
                             agents[i].brain.mutate(&mut generator);
+                            println!(" - {}", elite_idx);
                         }
 
                         agents[i].reset();

@@ -6,10 +6,8 @@ pub const MAX_SPEED: f32 = 70.0;
 const TURN_POWER: f32 = MAX_SPEED / 5.0;
 const ACCELERATION: f32 = MAX_SPEED / 5.0;
 const BRAKE: f32 = ACCELERATION * 4.0;
-const DRAG: f32 = ACCELERATION / 2.0;
 const SENSITIVITY: f32 = 5.0;
 const LEN: f32 = 40.0;
-const DRAG_DEADZONE: f32 = 0.05;
 
 pub struct Controls {
     pub steering: f32,

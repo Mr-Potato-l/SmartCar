@@ -1,12 +1,10 @@
-#![allow(dead_code)]
-
 use macroquad::prelude::*;
 
-pub const MAX_SPEED: f32 = 70.0;
+pub const MAX_SPEED: f32 = 120.0;
 const TURN_POWER: f32 = MAX_SPEED / 5.0;
-const ACCELERATION: f32 = MAX_SPEED / 5.0;
-const BRAKE: f32 = ACCELERATION * 4.0;
-const SENSITIVITY: f32 = 5.0;
+const ACCELERATION: f32 = MAX_SPEED / 2.0;
+const BRAKE: f32 = MAX_SPEED / 1.25;
+const SENSITIVITY: f32 = 0.78;
 const LEN: f32 = 40.0;
 
 pub struct Controls {

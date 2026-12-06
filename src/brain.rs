@@ -1,25 +1,16 @@
-#![allow(dead_code)]
-
 use ndarray::{Array1, Array2, ArrayView1};
 use ndarray_rand::RandomExt;
 use ndarray_rand::rand_distr::StandardNormal;
 use ndarray_rand::rand::Rng;
 use crate::car::Car;
+use serde::{Serialize, Deserialize};
 
-const MUTATION_SIZE: f32 = 0.03;
+const MUTATION_SIZE: f32 = 0.02;
 const MUTATION_CLAMP: f32 = 3.5;
-
-fn sigmoid(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
-}
 
 fn leaky_relu(x: f32) -> f32 {
     if x > 0.0 { return x } else { return x * 0.01 }
 }
-
-// fn tanh(x: f32) -> f32 {
-//     x.sinh() / x.cosh()
-// }
 
 #[derive(Clone)]
 pub struct EvolvingAgent {
@@ -29,11 +20,13 @@ pub struct EvolvingAgent {
     pub next_checkpoint: usize,
     pub time_last_checkpoint: f32,
     pub time_total_checkpoints: f32,
+    pub brake_time: f32,
+    pub is_elite: bool,
 }
 
 impl EvolvingAgent {
     pub fn new(brain: EvolvingNetwork, car: Car) -> Self {
-        Self { brain, car, fitness: 0.0, next_checkpoint: 0, time_last_checkpoint: 0.0, time_total_checkpoints: 0.0 }
+        Self { brain, car, fitness: 0.0, next_checkpoint: 0, time_last_checkpoint: 0.0, time_total_checkpoints: 0.0, brake_time: 0.0, is_elite: false }
     }
 
     pub fn reset(&mut self) {
@@ -42,6 +35,7 @@ impl EvolvingAgent {
         self.next_checkpoint = 0;
         self.time_last_checkpoint = 0.0;
         self.time_total_checkpoints = 0.0;
+        self.brake_time = 0.0;
     }
 
     pub fn crossed_checkpoint(&mut self) {
@@ -55,7 +49,7 @@ impl EvolvingAgent {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct EvolvingNetwork {
     weights2: Array2<f32>,
     bias2: Array1<f32>,
@@ -80,31 +74,31 @@ impl EvolvingNetwork {
         layer3.mapv(f32::tanh)
     }
 
-    pub fn mutate(&mut self, rng: &mut impl Rng) {
+    pub fn mutate(&mut self, rng: &mut impl Rng, scale: f32) {
         self.weights1.mapv_inplace(|x| {
             if rng.random_bool(0.15) {
-                (x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE).clamp(-MUTATION_CLAMP, MUTATION_CLAMP)
+                (x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE * scale).clamp(-MUTATION_CLAMP, MUTATION_CLAMP)
             } else {
                 x
             }
         });
         self.bias1.mapv_inplace(|x| {
             if rng.random_bool(0.15) {
-                (x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE).clamp(-MUTATION_CLAMP, MUTATION_CLAMP)
+                (x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE * scale).clamp(-MUTATION_CLAMP, MUTATION_CLAMP)
             } else {
                 x
             }
         });
         self.weights2.mapv_inplace(|x| {
             if rng.random_bool(0.15) {
-                (x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE).clamp(-5.0, 5.0)
+                (x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE * scale).clamp(-MUTATION_CLAMP, MUTATION_CLAMP)
             } else {
                 x
             }
         });
         self.bias2.mapv_inplace(|x| {
             if rng.random_bool(0.15) {
-                (x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE).clamp(-5.0, 5.0)
+                (x + rng.sample::<f32, _>(StandardNormal) * MUTATION_SIZE * scale).clamp(-MUTATION_CLAMP, MUTATION_CLAMP)
             } else {
                 x
             }
